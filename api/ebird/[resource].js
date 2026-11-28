@@ -91,16 +91,10 @@ const resources = {
       const flaggedRows = rows.filter(isFlagged)
       const pool = [...notable.filter((o) => o.speciesCode === species), ...flaggedRows.filter((o) => !notable.some((n) => n.subId === o.subId && n.speciesCode === o.speciesCode))]
       const judged = new Map(withEvidence(pool).map((o) => [`${o.subId}|${o.speciesCode}`, o.evidence]))
-      // eBird's species feed leaves out some reports its notable feed has, such as an unreviewed one
-      // at a private place, which alerts still go out for; the newest at each place it lacks is added.
-      const missing = new Map()
-      for (const o of notable) {
-        if (o.speciesCode !== species || rows.some((r) => r.locId === o.locId)) continue
-        if (!missing.has(o.locId) || String(o.obsDt) > String(missing.get(o.locId).obsDt)) missing.set(o.locId, o)
-      }
-      const added = [...missing.values()]
+      // Reports the species feed leaves out (an unreviewed one at a private place) come from the notable feed.
+      const all = ebird.withNotableGaps(rows, notable, species)
+      const added = all.filter((o) => !rows.includes(o))
       const evidenceOf = new Map([...flaggedRows, ...added].map((o) => [`${o.subId}|${o.speciesCode}`, judged.get(`${o.subId}|${o.speciesCode}`)]))
-      const all = added.length ? [...rows, ...added].sort((a, b) => String(b.obsDt).localeCompare(String(a.obsDt))) : rows
       return all.map((o) => {
         const { userDisplayName, firstName, lastName, ...rest } = o
         const evidence = evidenceOf.get(`${o.subId}|${o.speciesCode}`)
