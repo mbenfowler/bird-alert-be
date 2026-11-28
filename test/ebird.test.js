@@ -62,6 +62,30 @@ test('a bird\'s sightings carry evidence only where eBird flagged them, and no o
   } finally { ebird.speciesObservations = original; ebird.notableObservations = originalNotable }
 })
 
+test('a report only the notable feed has, like an unreviewed one at a private place, is still on the bird\'s page', async () => {
+  const api = require('../api/ebird/[resource]')
+  const { fakeReq, fakeRes } = require('./helpers')
+  const original = ebird.speciesObservations
+  const originalNotable = ebird.notableObservations
+  ebird.notableObservations = async () => [
+    { speciesCode: 'bkchum', subId: 'S7', locId: 'L9', locName: 'Yard', lat: 34.2, lng: -84.1, obsDt: '2026-11-28 17:21', obsValid: false, obsReviewed: false, locationPrivate: true, userDisplayName: 'Al' },
+    { speciesCode: 'bkchum', subId: 'S6', locId: 'L9', locName: 'Yard', lat: 34.2, lng: -84.1, obsDt: '2026-11-20 09:00', obsValid: false, obsReviewed: false, locationPrivate: true, userDisplayName: 'Al' },
+    { speciesCode: 'bkchum', subId: 'S5', locId: 'L1', lat: 34.0, lng: -84.0, obsDt: '2026-11-10 09:00', obsValid: true, obsReviewed: true, userDisplayName: 'Bea' },
+    { speciesCode: 'cangoo', subId: 'S4', locId: 'L8', lat: 34.0, lng: -84.0, obsDt: '2026-11-28 18:00', obsValid: true, obsReviewed: true }
+  ]
+  ebird.speciesObservations = async () => [
+    { speciesCode: 'bkchum', subId: 'S3', locId: 'L1', lat: 34.0, lng: -84.0, obsDt: '2026-11-25 08:00', obsValid: true, obsReviewed: false }
+  ]
+  try {
+    const res = fakeRes()
+    await api(fakeReq({ query: { resource: 'species-observations', region: 'US-GA-117', code: 'bkchum' } }), res)
+    // Newest first; only the newest report at the place the feed lacked; a place it has keeps its own row.
+    assert.deepEqual(res.body.map((o) => o.subId), ['S7', 'S3'])
+    assert.equal(res.body[0].evidence.confirmed, false, 'an unreviewed report says so')
+    assert.ok(res.body.every((o) => !('userDisplayName' in o)), 'observer names stay on the server')
+  } finally { ebird.speciesObservations = original; ebird.notableObservations = originalNotable }
+})
+
 test('a failing eBird call becomes a 502, not a crash', async () => {
   const quiet = console.error
   console.error = () => {}

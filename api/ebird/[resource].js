@@ -79,7 +79,7 @@ const resources = {
     // (accepted as it came in) has none, so a common bird is never called unconfirmed.
     // This feed holds only the latest report at each place, so a fresh unreviewed report would hide
     // the confirmed ones before it: the evidence is read from the county's notable feed, which has
-    // every report of the bird, as the alerts do.
+    // every report of the bird, as the alerts do. Reports the species feed lacks come from it too.
     handler: async ({ region, code, back }) => {
       const days = clampBack(back)
       const species = ebird.assertSpecies(code)
@@ -91,8 +91,11 @@ const resources = {
       const flaggedRows = rows.filter(isFlagged)
       const pool = [...notable.filter((o) => o.speciesCode === species), ...flaggedRows.filter((o) => !notable.some((n) => n.subId === o.subId && n.speciesCode === o.speciesCode))]
       const judged = new Map(withEvidence(pool).map((o) => [`${o.subId}|${o.speciesCode}`, o.evidence]))
-      const evidenceOf = new Map(flaggedRows.map((o) => [`${o.subId}|${o.speciesCode}`, judged.get(`${o.subId}|${o.speciesCode}`)]))
-      return rows.map((o) => {
+      // Reports the species feed leaves out (an unreviewed one at a private place) come from the notable feed.
+      const all = ebird.withNotableGaps(rows, notable, species)
+      const added = all.filter((o) => !rows.includes(o))
+      const evidenceOf = new Map([...flaggedRows, ...added].map((o) => [`${o.subId}|${o.speciesCode}`, judged.get(`${o.subId}|${o.speciesCode}`)]))
+      return all.map((o) => {
         const { userDisplayName, firstName, lastName, ...rest } = o
         const evidence = evidenceOf.get(`${o.subId}|${o.speciesCode}`)
         return evidence ? { ...rest, evidence } : rest

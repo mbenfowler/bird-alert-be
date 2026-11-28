@@ -148,10 +148,15 @@ test('a rarity seen daily but awaiting review keeps its chance: the live feed as
   const ebird = require('../lib/ebird')
   const { liveFeed, liveReports } = require('../lib/hotspots')
   const original = ebird.speciesObservations
+  const originalNotable = ebird.notableObservations
   let asked
   ebird.speciesObservations = async (...args) => { asked = args; return [] }
-  try { await liveFeed('US-CA-037', 'sagthr') } finally { ebird.speciesObservations = original }
+  // An unreviewed report at a private place is only in the notable feed; it is a place to rank all the same.
+  ebird.notableObservations = async () => [{ speciesCode: 'sagthr', subId: 'S9', locId: 'L9', locName: 'Yard', obsDt: '2026-11-08 08:00', lat: 34.1, lng: -118.2, locationPrivate: true }]
+  let filled
+  try { filled = await liveFeed('US-CA-037', 'sagthr') } finally { ebird.speciesObservations = original; ebird.notableObservations = originalNotable }
   assert.deepEqual(asked, ['US-CA-037', 'sagthr', 30, { provisional: true }])
+  assert.deepEqual(liveReports(filled).map((r) => [r.locId, r.isHotspot]), [['L9', false]])
 
   // Toyon Landfill: one reviewed report two weeks back, then daily reports a reviewer hasn't reached.
   const asOf = '2026-11-09'
