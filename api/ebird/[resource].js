@@ -149,7 +149,7 @@ const resources = {
     },
     cacheControl: cache(600, 3600)
   },
-  // GET /api/ebird/nearby?lat=&lng= -> { hotspots: [{ locId, name, lat, lng, miles, checklists, species, latest, lightlyBirded }],
+  // GET /api/ebird/nearby?lat=&lng= -> { hotspots: [{ locId, name, lat, lng, region, miles, checklists, species, latest, lightlyBirded }],
   //   parks: [{ name, lat, lng, miles, type }] } public land near a point (eBird hotspots within 10 km, OSM parks within ~5 km)
   nearby: {
     handler: ({ lat, lng }) => nearbyPublic(Number.parseFloat(lat), Number.parseFloat(lng)),

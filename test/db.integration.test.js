@@ -652,7 +652,7 @@ test('public land near a point comes from eBird and OpenStreetMap once, then fro
     calls.push(url)
     if (url.includes('project-osrm.org')) return jsonResponse({ code: 'Ok', routes: [{ duration: 660, distance: 7725, legs: [{ duration: 660, distance: 7725 }], geometry: { type: 'LineString', coordinates: [[-83.869886, 34.37594], [-83.85, 34.378], [-83.83, 34.38]] } }] })
     if (url.includes('ebird.org')) return jsonResponse([
-      { locId: 'L1', locName: 'Lake Lanier--Sardis Creek Park', lat: 34.40, lng: -83.90, numChecklistsAllTime: 80, numSpeciesAllTime: 103, latestObsDt: '2026-07-25 09:00' },
+      { locId: 'L1', locName: 'Lake Lanier--Sardis Creek Park', subnational2Code: 'US-GA-139', lat: 34.40, lng: -83.90, numChecklistsAllTime: 80, numSpeciesAllTime: 103, latestObsDt: '2026-07-25 09:00' },
       { locId: 'L2', locName: 'Little River Park', lat: 34.38, lng: -83.83, numChecklistsAllTime: 1, numSpeciesAllTime: 23, latestObsDt: '2026-04-13 09:14' }
     ])
     return jsonResponse([
@@ -668,9 +668,19 @@ test('public land near a point comes from eBird and OpenStreetMap once, then fro
   assert.deepEqual(first.hotspots[0].drive, { minutes: 11, miles: 4.8, geometry: [[34.37594, -83.86989], [34.378, -83.85], [34.38, -83.83]] })
   assert.deepEqual(first.hotspots.map((h) => [h.name, h.lightlyBirded, h.latest]), [['Little River Park', true, '2026-04-13'], ['Lake Lanier--Sardis Creek Park', false, '2026-07-25']])
   assert.ok(first.hotspots[0].miles < first.hotspots[1].miles)
+  assert.deepEqual(first.hotspots.map((h) => h.region), [null, 'US-GA-139'], 'each hotspot says its county when eBird does')
   assert.deepEqual(first.parks.map((p) => p.name), ['Wahoo Park'], 'a park that is also a hotspot appears once; non-parks and unnamed parks are dropped')
   const second = await withFetch(() => { throw new Error('should not fetch') }, () => nearbyPublic(34.3759, -83.8699))
   assert.deepEqual(second.parks.map((p) => p.name), ['Wahoo Park'])
+  // A look cached before hotspots carried their county is fetched again.
+  const db = require('../lib/db')
+  const key = '34.376,-83.870'
+  const old = await db('nearby_cache').where({ key }).first()
+  await db('nearby_cache').where({ key }).update({ detail: { ...old.detail, hotspots: old.detail.hotspots.map(({ region, ...h }) => h) } })
+  calls.length = 0
+  const third = await withFetch(handler, () => nearbyPublic(34.37594, -83.869886))
+  assert.ok(calls.some((u) => u.includes('ebird.org')), 'an old cached look is refreshed')
+  assert.ok(third.hotspots.every((h) => 'region' in h))
   await assert.rejects(nearbyPublic(Number.NaN, 1), (e) => e.status === 400)
 })
 
