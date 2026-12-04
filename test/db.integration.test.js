@@ -4573,3 +4573,36 @@ test('the notification trace keeps each device\'s events', async () => {
   assert.equal(events.filter((e) => e.event === 'app-load').length, 1)
   assert.equal(events.filter((e) => e.event === 'push').length, 30)
 })
+
+test('state activity is asked of eBird once per state, a year back on the same weekday, then served from the cache; throttling stops the lookups', async () => {
+  const { stateActivity, MAX_LOOKUPS } = require('../lib/stateActivity')
+  const db = require('../lib/db')
+  await db('state_activity').where('state', 'like', 'US-ZZ-%').del()
+  const asked = []
+  const stats = async (state, y, m, d) => {
+    asked.push(`${state} ${y}-${m}-${d}`)
+    if (state === 'US-ZZ-XX') throw new Error('no such region')
+    return { numChecklists: state === 'US-ZZ-TX' ? 1500 : 70 }
+  }
+  const first = await stateActivity(['US-ZZ-TX', 'US-ZZ-ND', 'US-ZZ-XX', 'US-ZZ-TX'], { asOf: '2026-12-05', stats })
+  assert.equal(first.get('US-ZZ-TX'), 1500)
+  assert.equal(first.get('US-ZZ-ND'), 70)
+  assert.equal(first.has('US-ZZ-XX'), false, 'a state eBird cannot answer for is left out')
+  assert.deepEqual(asked.sort(), ['US-ZZ-ND 2025-12-6', 'US-ZZ-TX 2025-12-6', 'US-ZZ-XX 2025-12-6'], 'one call each, the same weekday a year back')
+  asked.length = 0
+  const second = await stateActivity(['US-ZZ-TX', 'US-ZZ-ND'], { asOf: '2026-12-06', stats })
+  assert.equal(second.get('US-ZZ-TX'), 1500)
+  assert.equal(asked.length, 0, 'served from the cache')
+  // Many new states: at most MAX_LOOKUPS a morning, and a 429 stops the rest.
+  const many = Array.from({ length: MAX_LOOKUPS + 10 }, (_, i) => `US-ZZ-${String(i).padStart(2, '0')}`)
+  asked.length = 0
+  await stateActivity(many, { asOf: '2026-12-05', stats })
+  assert.equal(asked.length, MAX_LOOKUPS)
+  await db('state_activity').where('state', 'like', 'US-ZZ-%').del()
+  asked.length = 0
+  const throttled = async (state) => { asked.push(state); const e = new Error('busy'); e.upstream = 429; throw e }
+  const none = await stateActivity(many, { asOf: '2026-12-05', stats: throttled })
+  assert.equal(none.size, 0)
+  assert.ok(asked.length <= 3, 'one batch, then it stops')
+  await db('state_activity').where('state', 'like', 'US-ZZ-%').del()
+})
