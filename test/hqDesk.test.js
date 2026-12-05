@@ -1,6 +1,6 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { pickRarities, draftPost, isWholeSpecies, checkStillThere, stillLine } = require('../lib/hqDesk')
+const { pickRarities, spreadStates, draftPost, isWholeSpecies, checkStillThere, stillLine, STATE_FATIGUE } = require('../lib/hqDesk')
 
 const rec = (over) => ({ speciesCode: 'anhing', comName: 'Anhinga', sciName: 'Anhinga anhinga', subnational1Code: 'US-NJ', subnational1Name: 'New Jersey', subnational2Name: 'Burlington', locId: 'L1', locName: 'Laurel Acres Park', lat: 39.9, lng: -74.9, obsDt: '2026-10-27 08:00', subId: 'S1', userDisplayName: 'A', obsValid: true, obsReviewed: true, locationPrivate: false, ...over })
 
@@ -167,3 +167,33 @@ test('a regular draft credits the finder on the place line, and drops it before 
   assert.doesNotMatch(long, /found by/)
 })
 
+
+test('a chase counts against its state: a dozen checklists in a quiet state outranks a dozen in a busy one', () => {
+  const chased = (code, name, state, stateName, n) => Array.from({ length: n }, (_, i) => rec({ speciesCode: code, comName: name, subnational1Code: state, subnational1Name: stateName, subId: `${code}${i}`, userDisplayName: `${code}B${i}` }))
+  const records = [...chased('tx1', 'Texas Bird', 'US-TX', 'Texas', 12), ...chased('nd1', 'Dakota Bird', 'US-ND', 'North Dakota', 12), ...chased('ia1', 'Iowa Bird', 'US-IA', 'Iowa', 12)]
+  const plain = pickRarities(records)
+  assert.equal(new Set(plain.map((p) => p.score)).size, 1, 'without activity the three tie')
+  const levels = { 'US-TX': 1500, 'US-IA': 150, 'US-ND': 70 }
+  const scaled = pickRarities(records, { activityOf: (st) => levels[st] })
+  assert.deepEqual(scaled.map((p) => p.comName), ['Dakota Bird', 'Iowa Bird', 'Texas Bird'])
+  assert.equal(scaled.find((p) => p.state === 'US-IA').effortScale, 1, 'the middle state is the yardstick')
+  assert.equal(scaled.find((p) => p.state === 'US-TX').effortScale, 0.33, 'a busy state is scaled down, never below a third')
+  assert.ok(scaled[0].score - scaled[2].score < 8, 'the swing stays modest next to an ABA code bonus')
+  assert.equal(pickRarities(records, { activityOf: (st) => (st === 'US-TX' ? 1500 : null) })[0].effortScale, 1, 'one known state is its own yardstick')
+})
+
+test('states take turns: last week\'s picks and today\'s own count against a state, and a big enough bird still wins', () => {
+  const p = (id, state, score) => ({ speciesCode: id, state, score, checklists: 5 })
+  const picks = [p('a', 'US-FL', 20), p('b', 'US-FL', 19), p('c', 'US-TX', 18.5), p('d', 'US-OH', 17.5), p('e', 'US-FL', 30)]
+  const today = spreadStates(picks)
+  // Florida's 30 leads; its next bird (20, less 1.5) ties Texas's 18.5 and goes first; a third Florida bird drops behind Ohio.
+  assert.deepEqual(today.map((x) => x.speciesCode), ['e', 'a', 'c', 'd', 'b'])
+  assert.equal(today[1].fatigue, STATE_FATIGUE, 'a second Florida bird carries one step of fatigue')
+  const lately = new Map([['US-FL', 3], ['US-TX', 1]])
+  const week = spreadStates(picks, { lately })
+  assert.equal(week[0].speciesCode, 'e', 'a mega still leads even from a busy week')
+  assert.equal(week[1].speciesCode, 'd', 'a state with no picks this week moves up')
+  assert.ok(week.every((x) => x.fatigue <= 6 + STATE_FATIGUE * 2), 'the weekly part is capped; today\'s own picks add on top')
+  const capped = spreadStates([p('t1', 'US-TX', 27), p('t2', 'US-TX', 26), p('n1', 'CA-NL', 19)], { lately: new Map([['US-TX', 18]]) })
+  assert.deepEqual(capped.map((x) => x.speciesCode), ['t1', 'n1', 't2'], 'a second bird from a capped state still pays for the first')
+})
